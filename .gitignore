@@ -1,21 +1,18 @@
 # Python
 .venv/
-.env
 __pycache__/
-*.pyc
+*.py[cod]
+
+# Env / secrets
+.env
 
 # macOS
 .DS_Store
 
-# Archives / temp
-mfbot.tar.gz
+# Archives
+*.tar.gz
+*.zip
 
-# Avoid nested repos
-MFbot/
-
-# Node
+# Node leftovers
 node_modules/
-npm-debug.log*
-yarn-error.log*
-pnpm-lock.yaml
 package-lock.json
