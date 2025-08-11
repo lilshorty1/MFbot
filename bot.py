@@ -357,6 +357,36 @@ def make_starry_field(width: int, height: int) -> Image.Image:
     field = field.filter(ImageFilter.GaussianBlur(radius=0.4))
     return field
 
+# ---------------- Permission helpers ----------------
+REQUIRED_PERMS = (
+    "view_channel",
+    "read_message_history",
+    "send_messages",
+    "attach_files",
+    "embed_links",
+)
+
+def has_required_perms(ctx: commands.Context) -> bool:
+    p = ctx.channel.permissions_for(ctx.guild.me)
+    ok = all(getattr(p, k, False) for k in REQUIRED_PERMS)
+    # Threads may need this extra perm on some servers
+    if ctx.channel.type in (
+        discord.ChannelType.public_thread,
+        discord.ChannelType.private_thread,
+        getattr(discord.ChannelType, "news_thread", None),
+    ):
+        ok = ok and getattr(p, "send_messages_in_threads", True)
+    return ok
+
+async def safe_typing(ctx: commands.Context):
+    try:
+        return ctx.typing()
+    except discord.Forbidden:
+        class NullAsyncCtx:
+            async def __aenter__(self): return None
+            async def __aexit__(self, exc_type, exc, tb): return False
+        return NullAsyncCtx()
+
 # ---------------- Commands ----------------
 command_lock = asyncio.Lock()
 SERVED_MESSAGES = set()
@@ -375,9 +405,19 @@ async def nft(ctx, *, query: str):
         release_message_lock(ctx.message.id); return
     SERVED_MESSAGES.add(ctx.message.id)
 
+    if not has_required_perms(ctx):
+        try:
+            return await ctx.author.send(
+                f"I’m missing permissions in #{ctx.channel.name}. "
+                "Please allow: View Channel, Read Message History, Send Messages, "
+                "Attach Files, and Embed Links."
+            )
+        except Exception:
+            return
+
     try:
         async with command_lock:
-            async with ctx.typing():
+            async with await safe_typing(ctx):
                 m = re.search(r'(\d+)\s*$', query.strip())
                 number = int(m.group(1)) if m else None
                 if number is None:
@@ -407,9 +447,19 @@ async def collage(ctx, *, numbers: str):
         release_message_lock(ctx.message.id); return
     SERVED_MESSAGES.add(ctx.message.id)
 
+    if not has_required_perms(ctx):
+        try:
+            return await ctx.author.send(
+                f"I’m missing permissions in #{ctx.channel.name}. "
+                "Please allow: View Channel, Read Message History, Send Messages, "
+                "Attach Files, Embed Links, and (if in a thread) Send Messages in Threads."
+            )
+        except Exception:
+            return
+
     try:
         async with command_lock:
-            async with ctx.typing():
+            async with await safe_typing(ctx):
                 # Parse & dedupe, cap 9
                 raw = re.split(r"[,\s]+", numbers.strip())
                 nums = []
@@ -490,13 +540,31 @@ async def collage(ctx, *, numbers: str):
 @bot.command(help="Rebuild the Mindfolk cache from Helius (admin only).")
 @commands.has_permissions(administrator=True)
 async def rebuild(ctx):
-    async with ctx.typing():
+    async with await safe_typing(ctx):
         await build_cache()
     await ctx.send("Cache rebuilt.")
 
 @bot.command()
 async def ping(ctx):
     await ctx.send("pong")
+
+# --------- Diagnostics: list channel perms ----------
+@bot.command(help="Show the bot's permissions in this channel.")
+async def permcheck(ctx):
+    p = ctx.channel.permissions_for(ctx.guild.me)
+    labels = [
+        ("view_channel", "View Channel"),
+        ("read_message_history", "Read Message History"),
+        ("send_messages", "Send Messages"),
+        ("attach_files", "Attach Files"),
+        ("embed_links", "Embed Links"),
+        ("send_messages_in_threads", "Send Messages in Threads"),
+    ]
+    lines = []
+    for attr, label in labels:
+        has = getattr(p, attr, False)
+        lines.append(f"{'✅' if has else '❌'} {label}")
+    await ctx.send("\n".join(lines))
 
 if __name__ == "__main__":
     bot.run(DISCORD_TOKEN)
